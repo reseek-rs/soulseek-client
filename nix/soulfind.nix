@@ -17,10 +17,10 @@ buildDubPackage {
     hash = "sha256-3L4a3o0XmYtfXEmOl33Z1Dd6ucPFxF2FHjwdUur280k=";
   };
 
-  dubLock.dependencies = { };
+  dubLock.dependencies = {};
 
-  nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ sqlite ];
+  nativeBuildInputs = [pkg-config];
+  buildInputs = [sqlite];
 
   installPhase = ''
     runHook preInstall
