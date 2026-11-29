@@ -167,13 +167,9 @@ fn proxy_error(error: tokio_socks::Error) -> Error {
     Socks::UnknownAddressType => invalid("unknown bound address type"),
     // the destination was checked before dialing, so only the bound name can be invalid
     Socks::InvalidTargetAddress(_) => invalid("bound host name is not UTF-8"),
-    // a CONNECT over an open socket with validated credentials yields none of these
-    error @ (Socks::ParseError(_)
-    | Socks::ProxyServerUnreachable
-    | Socks::InvalidAuthValues(_)
-    | Socks::UnknownError
-    | Socks::IdentdAuthFailure
-    | Socks::InvalidUserIdAuthFailure) => format!("SOCKS handshake failed: {error}"),
+    // tokio-socks adds variants in compatible releases. a CONNECT over an open socket with
+    // validated credentials yields none of the current others
+    other => format!("SOCKS handshake failed: {other}"),
   };
   Error::connection(ConnectionKind::Proxy, message)
 }
