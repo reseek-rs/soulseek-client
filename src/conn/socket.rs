@@ -8,8 +8,8 @@ use std::net::SocketAddr;
 use socket2::{SockRef, TcpKeepalive};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 
-use tokio_socks::TargetAddr;
 use tokio_socks::tcp::Socks5Stream;
+use tokio_socks::{IntoTargetAddr, TargetAddr};
 
 use crate::config::{Connection, KeepAlive, Proxy};
 use crate::error::{ConnectionKind, Error};
@@ -74,7 +74,17 @@ pub(crate) async fn connect_named(
   port: u16,
   options: &Connection,
 ) -> Result<TcpStream, Error> {
-  connect_through(proxy, TargetAddr::Domain(name.into(), port), options).await
+  // the only failure for a name is one longer than its one-byte length in the request can say
+  let destination = (name, port).into_target_addr().map_err(|_| {
+    Error::connection(
+      ConnectionKind::Proxy,
+      format!(
+        "the host name is {} bytes long, over the 255 a SOCKS5 request holds",
+        name.len()
+      ),
+    )
+  })?;
+  connect_through(proxy, destination, options).await
 }
 
 async fn connect_direct(remote: SocketAddr, options: &Connection) -> io::Result<TcpStream> {
@@ -244,6 +254,44 @@ mod tests {
   async fn a_proxy_closing_mid_handshake_is_a_proxy_error() {
     let closed = proxy_answering(None).await;
     assert_eq!(proxy_cause(closed), Some(io::ErrorKind::UnexpectedEof));
+  }
+
+  fn proxy_message(result: Result<TcpStream, Error>) -> String {
+    match result.as_ref().map(|_| ()).map_err(Error::repr) {
+      Err(Repr::Connection {
+        kind: ConnectionKind::Proxy,
+        message,
+        ..
+      }) => message.clone(),
+      other => panic!("expected a proxy error, got {other:?}"),
+    }
+  }
+
+  #[tokio::test]
+  async fn a_host_name_too_long_for_the_request_is_refused_before_dialing() {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = proxy.local_addr().unwrap();
+    // the request head of the first connection, or none when it sends nothing
+    let served = tokio::spawn(async move {
+      let (mut socket, _) = proxy.accept().await.unwrap();
+      let mut methods = [0; 3];
+      socket.read_exact(&mut methods).await.ok()?;
+      socket.write_all(&[5, 0]).await.unwrap();
+      let mut head = [0; 5];
+      socket.read_exact(&mut head).await.unwrap();
+      Some(head)
+    });
+    let options = Config::default().effective_server_connection_options();
+    let proxy = Proxy::new(address.ip().to_string(), address.port());
+    let result = connect_named(&proxy, &"x".repeat(256), 2271, &options).await;
+    // a connection that sends nothing, so the proxy sees one even when the client made none.
+    // refused when the client's connection was the one the proxy took
+    drop(TcpStream::connect(address).await);
+    assert_eq!(served.await.unwrap(), None);
+    assert_eq!(
+      proxy_message(result),
+      "the host name is 256 bytes long, over the 255 a SOCKS5 request holds"
+    );
   }
 
   #[test]
