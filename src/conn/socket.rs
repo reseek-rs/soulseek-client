@@ -1,5 +1,6 @@
 //! Opening a TCP socket: the keep-alive and segment size settings applied as soon as a socket
-//! exists, and the connect itself, direct or through a SOCKS5 proxy.
+//! exists, and the connect itself, direct or through a SOCKS5 proxy. tokio-socks speaks the
+//! handshake. What its failures mean to the client is decided here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -7,9 +8,11 @@ use std::net::SocketAddr;
 use socket2::{SockRef, TcpKeepalive};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 
-use super::socks5::{self, Destination};
+use tokio_socks::TargetAddr;
+use tokio_socks::tcp::Socks5Stream;
+
 use crate::config::{Connection, KeepAlive, Proxy};
-use crate::error::Error;
+use crate::error::{ConnectionKind, Error};
 
 /// Applies the keep-alive and segment size options to a socket. A failure only degrades the
 /// connection, so it is logged and the socket is used anyway.
@@ -56,24 +59,10 @@ fn set_max_segment_size(_socket: &SockRef<'_>, mss: u32) {
 /// whole of it, proxy handshake included, with one deadline.
 pub(crate) async fn connect(remote: SocketAddr, options: &Connection) -> Result<TcpStream, Error> {
   match &options.proxy {
-    None => connect_direct(remote, options).await.map_err(|error| {
-      Error::connection_from(
-        crate::error::ConnectionKind::Other,
-        error.to_string(),
-        error,
-      )
-    }),
-    Some(proxy) => {
-      // every address the protocol carries is IPv4; only a server name with no A record
-      // resolves to anything else
-      let SocketAddr::V4(destination) = remote else {
-        return Err(Error::connection(
-          crate::error::ConnectionKind::Proxy,
-          format!("failed to connect to proxy: the destination {remote} is not an IPv4 address"),
-        ));
-      };
-      connect_through(proxy, Destination::Address(destination), options).await
-    }
+    None => connect_direct(remote, options)
+      .await
+      .map_err(|error| Error::connection_from(ConnectionKind::Other, error.to_string(), error)),
+    Some(proxy) => connect_through(proxy, TargetAddr::Ip(remote), options).await,
   }
 }
 
@@ -85,7 +74,7 @@ pub(crate) async fn connect_named(
   port: u16,
   options: &Connection,
 ) -> Result<TcpStream, Error> {
-  connect_through(proxy, Destination::Name(name, port), options).await
+  connect_through(proxy, TargetAddr::Domain(name.into(), port), options).await
 }
 
 async fn connect_direct(remote: SocketAddr, options: &Connection) -> io::Result<TcpStream> {
@@ -99,26 +88,47 @@ async fn connect_direct(remote: SocketAddr, options: &Connection) -> io::Result<
 
 async fn connect_through(
   proxy: &Proxy,
-  destination: Destination<'_>,
+  destination: TargetAddr<'_>,
   options: &Connection,
 ) -> Result<TcpStream, Error> {
-  let proxy_error =
-    |message: String| Error::connection(crate::error::ConnectionKind::Proxy, message);
-  let proxy_address = resolve(&proxy.address, proxy.port)
-    .await
-    .map_err(|error| proxy_error(format!("failed to connect to proxy: {error}")))?;
+  let proxy_address = resolve(&proxy.address, proxy.port).await.map_err(|error| {
+    Error::connection(
+      ConnectionKind::Proxy,
+      format!("failed to connect to proxy: {error}"),
+    )
+  })?;
   tracing::debug!(proxy = %proxy_address, ?destination, "connecting through proxy");
-  let mut stream = connect_direct(proxy_address, options)
+  let stream = connect_direct(proxy_address, options)
     .await
-    .map_err(|error| {
-      Error::connection_from(
-        crate::error::ConnectionKind::Proxy,
-        format!("failed to connect to proxy: {error}"),
-        error,
+    .map_err(|error| proxy_error(tokio_socks::Error::Io(error)))?;
+  let stream = match &proxy.credentials {
+    None => Socks5Stream::connect_with_socket(stream, destination).await,
+    Some(credentials) => {
+      Socks5Stream::connect_with_password_and_socket(
+        stream,
+        destination,
+        &credentials.username,
+        credentials.password.expose(),
       )
-    })?;
-  socks5::handshake(&mut stream, destination, proxy.credentials.as_ref()).await?;
-  Ok(stream)
+      .await
+    }
+  };
+  Ok(stream.map_err(proxy_error)?.into_inner())
+}
+
+/// A failure to reach or talk to the proxy. A destination that refused the proxy's connection
+/// carries a refused connect as its cause, as a direct connect would.
+fn proxy_error(error: tokio_socks::Error) -> Error {
+  let message = format!("failed to connect to proxy: {error}");
+  match error {
+    tokio_socks::Error::Io(error) => Error::connection_from(ConnectionKind::Proxy, message, error),
+    tokio_socks::Error::ConnectionRefused => Error::connection_from(
+      ConnectionKind::Proxy,
+      message,
+      io::Error::from(io::ErrorKind::ConnectionRefused),
+    ),
+    _ => Error::connection(ConnectionKind::Proxy, message),
+  }
 }
 
 /// Resolves a host name or IP literal, preferring an IPv4 address and falling back to the first
@@ -144,10 +154,12 @@ fn prefer_ipv4(addresses: &[SocketAddr]) -> Option<SocketAddr> {
 mod tests {
   use std::time::Duration;
 
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::TcpListener;
 
   use super::*;
   use crate::config::Config;
+  use crate::error::Repr;
 
   /// a socket connected with the options the server connection is made with
   async fn server_socket(options: Config) -> (TcpStream, TcpListener) {
@@ -180,6 +192,58 @@ mod tests {
       // the kernel reports the segment size it settled on, which can only be smaller
       assert!(socket.tcp_mss().unwrap() <= 1200);
     }
+  }
+
+  /// a proxy that accepts no authentication and answers the CONNECT request with `reply`, or
+  /// closes without answering the method selection when there is none
+  async fn proxy_answering(reply: Option<u8>) -> Result<TcpStream, Error> {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = proxy.local_addr().unwrap();
+    let served = tokio::spawn(async move {
+      let (mut socket, _) = proxy.accept().await.unwrap();
+      let mut methods = [0; 3];
+      socket.read_exact(&mut methods).await.unwrap();
+      let Some(reply) = reply else { return };
+      socket.write_all(&[5, 0]).await.unwrap();
+      let mut request = [0; 10];
+      socket.read_exact(&mut request).await.unwrap();
+      socket
+        .write_all(&[5, reply, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    });
+    let mut options = Config::default().effective_server_connection_options();
+    options.proxy = Some(Proxy::new(address.ip().to_string(), address.port()));
+    let result = connect("10.1.2.3:2271".parse().unwrap(), &options).await;
+    served.await.unwrap();
+    result
+  }
+
+  fn proxy_cause(result: Result<TcpStream, Error>) -> Option<io::ErrorKind> {
+    match result.as_ref().map(|_| ()).map_err(Error::repr) {
+      Err(Repr::Connection {
+        kind: ConnectionKind::Proxy,
+        source,
+        ..
+      }) => source
+        .as_ref()
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .map(io::Error::kind),
+      other => panic!("expected a proxy error, got {other:?}"),
+    }
+  }
+
+  #[tokio::test]
+  async fn a_failed_reply_other_than_refused_has_no_cause() {
+    // reply 4: host unreachable, which must not evict the address as a refusal does
+    let unreachable = proxy_answering(Some(4)).await;
+    assert_eq!(proxy_cause(unreachable), None);
+  }
+
+  #[tokio::test]
+  async fn a_proxy_closing_mid_handshake_is_a_proxy_error() {
+    let closed = proxy_answering(None).await;
+    assert_eq!(proxy_cause(closed), Some(io::ErrorKind::UnexpectedEof));
   }
 
   #[test]

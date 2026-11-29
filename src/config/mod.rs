@@ -9,7 +9,6 @@ mod connection;
 #[cfg(feature = "serde")]
 mod settings;
 
-pub(crate) use connection::ProxyCredentials;
 pub use connection::{Connection, ConnectionBuilder, KeepAlive, Proxy};
 
 use std::future::Future;

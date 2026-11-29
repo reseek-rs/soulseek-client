@@ -7,7 +7,6 @@
 mod handle;
 mod message;
 mod socket;
-mod socks5;
 
 pub use handle::{ConnHandle, ConnKind, ConnState, Disconnect};
 pub use message::{EncodedFrame, MessageConn, ReadEvent};
