@@ -126,19 +126,56 @@ async fn connect_through(
   Ok(stream.map_err(proxy_error)?.into_inner())
 }
 
-/// A failure to reach or talk to the proxy. A destination that refused the proxy's connection
-/// carries a refused connect as its cause, as a direct connect would.
+/// A failure to reach the proxy, to authenticate to it, or of the proxy to reach the destination.
+/// A destination that refused the proxy's connection carries a refused connect as its cause, as
+/// a direct connect would.
 fn proxy_error(error: tokio_socks::Error) -> Error {
-  let message = format!("failed to connect to proxy: {error}");
-  match error {
-    tokio_socks::Error::Io(error) => Error::connection_from(ConnectionKind::Proxy, message, error),
-    tokio_socks::Error::ConnectionRefused => Error::connection_from(
-      ConnectionKind::Proxy,
-      message,
-      io::Error::from(io::ErrorKind::ConnectionRefused),
-    ),
-    _ => Error::connection(ConnectionKind::Proxy, message),
-  }
+  use tokio_socks::Error as Socks;
+  let failed = |reply: &str| format!("SOCKS connection failed: {reply}");
+  let invalid = |what: &str| format!("invalid reply from proxy: {what}");
+  let message = match error {
+    Socks::Io(error) => {
+      return Error::connection_from(
+        ConnectionKind::Proxy,
+        format!("failed to connect to proxy: {error}"),
+        error,
+      );
+    }
+    Socks::ConnectionRefused => {
+      return Error::connection_from(
+        ConnectionKind::Proxy,
+        failed("connection refused"),
+        io::Error::from(io::ErrorKind::ConnectionRefused),
+      );
+    }
+    Socks::GeneralSocksServerFailure => failed("general SOCKS server failure"),
+    Socks::ConnectionNotAllowedByRuleset => failed("connection not allowed by ruleset"),
+    Socks::NetworkUnreachable => failed("network unreachable"),
+    Socks::HostUnreachable => failed("host unreachable"),
+    Socks::TtlExpired => failed("TTL expired"),
+    Socks::CommandNotSupported => failed("command not supported"),
+    Socks::AddressTypeNotSupported => failed("address type not supported"),
+    Socks::AuthorizationRequired => "the proxy asks for credentials and none are set".into(),
+    Socks::PasswordAuthFailure(code) => format!("authentication failed: error code {code}"),
+    Socks::NoAcceptableAuthMethods => {
+      "the proxy accepts none of the offered authentication methods".into()
+    }
+    Socks::InvalidResponseVersion => invalid("wrong version"),
+    Socks::InvalidReservedByte => invalid("nonzero reserved byte"),
+    // tokio-socks reports an unassigned reply code with the same variant
+    Socks::UnknownAuthMethod => invalid("unknown authentication method or reply code"),
+    Socks::UnknownAddressType => invalid("unknown bound address type"),
+    // the destination was checked before dialing, so only the bound name can be invalid
+    Socks::InvalidTargetAddress(_) => invalid("bound host name is not UTF-8"),
+    // a CONNECT over an open socket with validated credentials yields none of these
+    error @ (Socks::ParseError(_)
+    | Socks::ProxyServerUnreachable
+    | Socks::InvalidAuthValues(_)
+    | Socks::UnknownError
+    | Socks::IdentdAuthFailure
+    | Socks::InvalidUserIdAuthFailure) => format!("SOCKS handshake failed: {error}"),
+  };
+  Error::connection(ConnectionKind::Proxy, message)
 }
 
 /// Resolves a host name or IP literal, preferring an IPv4 address and falling back to the first
@@ -265,6 +302,23 @@ mod tests {
       }) => message.clone(),
       other => panic!("expected a proxy error, got {other:?}"),
     }
+  }
+
+  #[tokio::test]
+  async fn a_refused_destination_reads_apart_from_an_unreachable_proxy() {
+    let refused = proxy_answering(Some(5)).await;
+    assert_eq!(
+      proxy_message(refused),
+      "SOCKS connection failed: connection refused"
+    );
+
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = closed.local_addr().unwrap();
+    drop(closed);
+    let mut options = Config::default().effective_server_connection_options();
+    options.proxy = Some(Proxy::new(address.ip().to_string(), address.port()));
+    let unreachable = connect("10.1.2.3:2271".parse().unwrap(), &options).await;
+    assert!(proxy_message(unreachable).starts_with("failed to connect to proxy: "));
   }
 
   #[tokio::test]
