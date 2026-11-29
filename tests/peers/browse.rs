@@ -158,10 +158,7 @@ async fn a_folder_comes_with_the_folders_below_it_and_info_says_who_may_upload()
 #[tokio::test]
 async fn a_browse_response_larger_than_the_bound_is_refused_and_never_inflated() {
   let logs = Logs::capture();
-  let decode = soulseek_proto::Limits {
-    browse_message_bytes: 1024,
-    ..soulseek_proto::Limits::DEFAULT
-  };
+  let decode = soulseek_proto::Limits::DEFAULT.with_browse_message_bytes(1024);
   let options = listening_options().limits(|limits| limits.decode(decode));
   let mut scripted = Scripted::with_options(options).await;
   let browse = tokio::spawn({

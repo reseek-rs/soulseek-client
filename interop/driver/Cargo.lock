@@ -338,9 +338,9 @@ dependencies = [
 
 [[package]]
 name = "soulseek-proto"
-version = "0.3.4"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19dde9afacbb659d59eaaf708928612d3208fc4424e26f6ffb8e0218d4a0c9b2"
+checksum = "745ee00e56d5f7a0e8e97957e387c164469527f40fbebf047abc2fd4263d3694"
 dependencies = [
  "flate2",
  "md-5",

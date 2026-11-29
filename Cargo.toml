@@ -22,7 +22,7 @@ serde = ["dep:serde", "soulseek-proto/serde"]
 all-features = true
 
 [dependencies]
-soulseek-proto = "0.3.2"
+soulseek-proto = "0.4.1"
 
 bitflags = "2.13.2"
 futures-core = "0.3.34"
