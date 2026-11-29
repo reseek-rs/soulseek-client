@@ -18,7 +18,7 @@ A Soulseek client library on tokio. The wire format comes from
 - Chat rooms, interests, private messages and the account
 - The distributed search tree
 - Answers to other users' searches, browses and file requests, through a handler
-- A SOCKS5 proxy per kind of connection
+- A SOCKS5 proxy per kind of connection, built on [`tokio-socks`](https://crates.io/crates/tokio-socks)
 - Bounds on what remote input can make the client hold
 - Events as one stream, or one stream per topic
 
@@ -63,14 +63,14 @@ async fn main() -> Result<(), Error> {
 `Client` holds the session and the operations: `connect`, `search`, `download`, `upload`. Each
 topic has a handle:
 
-| Handle | Description |
-|---|---|
-| `client.users()` | user status and statistics, browsing, user info, private messages |
-| `client.rooms()` | public and private rooms |
-| `client.interests()` | likes, hates, recommendations and similar users |
-| `client.account()` | status, privileges, password and shared counts |
-| `client.transfers()` | the downloads and uploads under way |
-| `client.distributed()` | the client's place in the distributed search tree |
+| Handle                 | Description                                                       |
+| ---------------------- | ----------------------------------------------------------------- |
+| `client.users()`       | user status and statistics, browsing, user info, private messages |
+| `client.rooms()`       | public and private rooms                                          |
+| `client.interests()`   | likes, hates, recommendations and similar users                   |
+| `client.account()`     | status, privileges, password and shared counts                    |
+| `client.transfers()`   | the downloads and uploads under way                               |
+| `client.distributed()` | the client's place in the distributed search tree                 |
 
 Settings go on an operation before it is awaited. A search returns a stream of responses; a
 transfer started with `start` returns a handle:
@@ -103,18 +103,18 @@ async fn follow(client: &Client) -> Result<(), Error> {
 
 Requests from other users go to the `Handler` set in `Config`:
 
-| Method | Request | Default |
-|---|---|---|
-| `search` | another user's search | no reply |
-| `browse` | the share listing | no reply |
-| `folder` | a folder's contents | no reply |
-| `user_info` | user info | no reply |
-| `upload` | a file | refused as not shared |
-| `place_in_queue` | a file's place in the queue | no reply |
-| `unasked_offer` | a file sent unasked | refused |
-| `accept_connection` | a connection the server asks for | accepted |
-| `choose_parent` | a distributed parent | the first candidate |
-| `accept_child` | a distributed child | accepted |
+| Method              | Request                          | Default               |
+| ------------------- | -------------------------------- | --------------------- |
+| `search`            | another user's search            | no reply              |
+| `browse`            | the share listing                | no reply              |
+| `folder`            | a folder's contents              | no reply              |
+| `user_info`         | user info                        | no reply              |
+| `upload`            | a file                           | refused as not shared |
+| `place_in_queue`    | a file's place in the queue      | no reply              |
+| `unasked_offer`     | a file sent unasked              | refused               |
+| `accept_connection` | a connection the server asks for | accepted              |
+| `choose_parent`     | a distributed parent             | the first candidate   |
+| `accept_child`      | a distributed child              | accepted              |
 
 - A peer names itself when it connects; `Peer::confirmed` says whether the name is known to be
   the user's
@@ -130,9 +130,9 @@ Requests from other users go to the `Handler` set in `Config`:
 
 ## Crate features
 
-| Feature | Default | Description |
-|---|---|---|
-| `serde` | off | `Serialize` and `Deserialize` for the plain data types |
+| Feature | Default | Description                                            |
+| ------- | ------- | ------------------------------------------------------ |
+| `serde` | off     | `Serialize` and `Deserialize` for the plain data types |
 
 - Covered types include `Config`, the events and `search::Search`; the
   [crate documentation](https://docs.rs/soulseek-client) lists them all
