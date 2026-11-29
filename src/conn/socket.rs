@@ -304,6 +304,69 @@ mod tests {
     }
   }
 
+  /// a proxy that asks for a username and password, answers them with `status`, and on success
+  /// completes the CONNECT and sends `b"after"`. Returns the client's result and the username
+  /// and password the proxy received
+  async fn proxy_authenticating(status: u8) -> (Result<TcpStream, Error>, Vec<u8>, Vec<u8>) {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = proxy.local_addr().unwrap();
+    let served = tokio::spawn(async move {
+      let (mut socket, _) = proxy.accept().await.unwrap();
+      let mut methods = [0; 4];
+      socket.read_exact(&mut methods).await.unwrap();
+      assert_eq!(methods, [5, 2, 0, 2]);
+      socket.write_all(&[5, 2]).await.unwrap();
+      assert_eq!(socket.read_u8().await.unwrap(), 1);
+      let mut username = vec![0; socket.read_u8().await.unwrap().into()];
+      socket.read_exact(&mut username).await.unwrap();
+      let mut password = vec![0; socket.read_u8().await.unwrap().into()];
+      socket.read_exact(&mut password).await.unwrap();
+      socket.write_all(&[1, status]).await.unwrap();
+      if status == 0 {
+        let mut request = [0; 10];
+        socket.read_exact(&mut request).await.unwrap();
+        socket
+          .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+          .await
+          .unwrap();
+        socket.write_all(b"after").await.unwrap();
+      }
+      (username, password)
+    });
+    let mut options = Config::default().effective_server_connection_options();
+    options.proxy =
+      Some(Proxy::new(address.ip().to_string(), address.port()).credentials("user", "secret"));
+    let result = connect("10.1.2.3:2271".parse().unwrap(), &options).await;
+    let (username, password) = served.await.unwrap();
+    (result, username, password)
+  }
+
+  #[tokio::test]
+  async fn the_configured_credentials_reach_the_proxy() {
+    let (result, username, password) = proxy_authenticating(0).await;
+    assert_eq!(
+      (&username[..], &password[..]),
+      (&b"user"[..], &b"secret"[..])
+    );
+    let mut after = [0; 5];
+    result.unwrap().read_exact(&mut after).await.unwrap();
+    assert_eq!(&after, b"after");
+  }
+
+  #[tokio::test]
+  async fn rejected_credentials_are_a_proxy_error() {
+    let (result, ..) = proxy_authenticating(1).await;
+    let rejected = result.as_ref().map(|_| ()).map_err(Error::repr);
+    assert!(
+      matches!(
+        rejected,
+        Err(Repr::Connection { kind: ConnectionKind::Proxy, message, source: None })
+          if message == "authentication failed: error code 1"
+      ),
+      "{rejected:?}"
+    );
+  }
+
   #[tokio::test]
   async fn a_refused_destination_reads_apart_from_an_unreachable_proxy() {
     let refused = proxy_answering(Some(5)).await;
