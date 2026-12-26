@@ -2,13 +2,25 @@
 # toolchain run where publish.yml holds the crates.io token
 name: deps
 
-on: pull_request
+on:
+  pull_request:
+  # after the weekly bumps have merged
+  schedule:
+    - cron: "30 12 * * *"
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   auto-merge:
+    if: github.event_name == 'pull_request'
     uses: tetra-fox/ci/.github/workflows/dependabot-merge.yml@main
     permissions:
       contents: write
       pull-requests: write
+  branches:
+    if: github.event_name != 'pull_request'
+    uses: tetra-fox/ci/.github/workflows/dependabot-branches.yml@main
+    permissions:
+      contents: write
+      pull-requests: read
