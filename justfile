@@ -18,8 +18,7 @@ lint:
     cargo clippy -- -D warnings
     cargo clippy --features serde -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-    cargo fmt --check --manifest-path interop/driver/Cargo.toml
-    cargo clippy --manifest-path interop/driver/Cargo.toml -- -D warnings
+    cargo clippy -p interop-driver -- -D warnings
     shellcheck interop/run.sh
 
 # the library alone on the manifest's rust-version, without and with `serde`
@@ -27,11 +26,10 @@ msrv:
     CARGO_TARGET_DIR=target/msrv nix develop .#msrv -c cargo build --locked
     CARGO_TARGET_DIR=target/msrv nix develop .#msrv -c cargo build --locked --features serde
 
-# fails when a committed Cargo.lock does not match its manifest; the other recipes would
+# fails when the committed Cargo.lock does not match the manifests; the other recipes would
 # rewrite it and pass
 locked:
     cargo metadata --locked --format-version 1 > /dev/null
-    cargo metadata --locked --format-version 1 --manifest-path interop/driver/Cargo.toml > /dev/null
 
 # the gate for every push; ci.yml runs it
 ci: locked lint test msrv

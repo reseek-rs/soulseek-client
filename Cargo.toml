@@ -11,6 +11,12 @@ keywords = ["soulseek", "client", "p2p", "file-sharing", "tokio"]
 categories = ["network-programming", "asynchronous"]
 include = ["/src/", "/README.md", "/LICENSE*"]
 
+# the interop probe shares the lockfile and target directory. cargo commands without
+# `-p interop-driver` still act on the library alone
+[workspace]
+members = ["interop/driver"]
+default-members = ["."]
+
 [features]
 # the engine the crate's own integration tests reach into; not for use outside them
 __testing = []

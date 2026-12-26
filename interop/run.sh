@@ -24,14 +24,14 @@ if [[ -z "${INTEROP_ISOLATED:-}" ]]; then
       exit 1
     fi
   done
-  cargo build --quiet --manifest-path "$here/driver/Cargo.toml"
+  cargo build --quiet --manifest-path "$here/../Cargo.toml" -p interop-driver
   rm -rf "$run"
   mkdir -p "$run"
   # root inside a new user namespace, which is enough to set up the new network namespace
   INTEROP_ISOLATED=1 exec unshare --map-root-user --net "${BASH_SOURCE[0]}"
 fi
 
-driver="$here/driver/target/debug/interop-driver"
+driver="$here/../target/debug/interop-driver"
 failed=0
 cd "$run"
 
