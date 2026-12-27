@@ -323,6 +323,36 @@ async fn a_downloader_that_closes_before_its_start_offset_is_told_the_upload_fai
   }
 }
 
+/// Nicotine+ closes the transfer connection of an empty file without sending a start offset:
+/// there is no byte to ask for, so the upload stands and the downloader is told nothing
+#[tokio::test]
+async fn a_downloader_that_closes_an_empty_file_before_its_start_offset_has_it() {
+  let mut scripted = Scripted::start().await;
+  let source = file(&scratch(), "upload", 0);
+  let upload = scripted
+    .client()
+    .upload(BOB, "@@share\\empty.txt")
+    .from_file(&source);
+  let running = Running {
+    started: once_queued(upload.start().await).await,
+    source,
+  };
+  let mut bob = scripted.connected().await;
+  let PeerMessage::TransferRequest(TransferRequest::Upload { token, .. }) = bob.read_peer().await
+  else {
+    panic!("an upload offer");
+  };
+  allow(&mut bob, token).await;
+  let (transfer, _) = scripted.accept_transfer().await;
+  drop(transfer);
+  let transfer = running.result().await.unwrap();
+  assert_eq!(
+    (transfer.size, transfer.bytes_transferred),
+    (0, 0),
+    "{transfer:?}"
+  );
+}
+
 /// A close or a reset mid-file may be the network's as well as the downloader's: the downloader
 /// is told the upload failed, so it asks again unless it let the file go
 #[tokio::test]

@@ -86,7 +86,8 @@ impl Client {
   /// the offer, if no transfer connection can be made for another reason, or if the transfer
   /// connection fails before every byte is written, with the kind
   /// [`ConnectionKind::RemoteClosed`](crate::error::ConnectionKind::RemoteClosed) when the
-  /// downloader closed or reset it, before or after it sent the start offset. Returns
+  /// downloader closed or reset it, before or after it sent the start offset; an empty file
+  /// closed before the offset counts as sent. Returns
   /// [`ErrorKind::InvalidOperation`] if a connection closes after it was made and before the
   /// upload used it.
   ///
@@ -350,25 +351,31 @@ impl Uploading {
   async fn send_on(&mut self, conn: Conn, handle: &ConnHandle) -> Result<(), Error> {
     let (mut read, mut write) = conn.into_split()?;
     let mut offset = [0; 8];
-    self
+    let asked = self
       .stop
       .run(read.read_exact(&mut offset))
       .await
-      .map_err(|error| {
-        let error = io::connection_failure(handle, error, DOWNLOADER);
-        match error.repr() {
-          // a downloader that closes before sending its offset left, as one that closes mid-file
-          // did
-          Repr::Timeout(_)
-          | Repr::Canceled
-          | Repr::Connection {
-            kind: crate::error::ConnectionKind::RemoteClosed,
-            ..
-          } => error,
-          _ => error.context("failed to read transfer start offset"),
-        }
-      })?;
-    let start = self.check_offset(u64::from_le_bytes(offset))?;
+      .map_err(|error| io::connection_failure(handle, error, DOWNLOADER));
+    let start = match asked {
+      Ok(_) => self.check_offset(u64::from_le_bytes(offset))?,
+      Err(error) => match error.repr() {
+        // a downloader with no byte to ask for may close without an offset, as Nicotine+ does,
+        // and has the whole file
+        Repr::Connection {
+          kind: crate::error::ConnectionKind::RemoteClosed,
+          ..
+        } if self.size == 0 => 0,
+        // a downloader that closes before sending its offset left, as one that closes mid-file
+        // did
+        Repr::Timeout(_)
+        | Repr::Canceled
+        | Repr::Connection {
+          kind: crate::error::ConnectionKind::RemoteClosed,
+          ..
+        } => return Err(error),
+        _ => return Err(error.context("failed to read transfer start offset")),
+      },
+    };
     self.tracker.set_start_offset(start);
     // the application's factory may hang; a cancel or a shutdown still ends the upload
     let cancel = self.stop.cancel().clone();
