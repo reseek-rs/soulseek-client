@@ -121,7 +121,9 @@ impl<To> Download<To> {
 
   /// Sets the offset the download starts at, in bytes.
   ///
-  /// The bytes before it are the ones a file destination already holds. Defaults to 0.
+  /// The bytes before it are the ones a file destination already holds. An offset above 0 needs
+  /// the size set with [`Download::size`], which is what shows that the file changed since those
+  /// bytes arrived. Defaults to 0.
   pub fn start_offset(mut self, offset: u64) -> Self {
     self.start_offset = offset;
     self

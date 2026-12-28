@@ -56,13 +56,13 @@ impl Client {
   /// The download is not started in these cases, which come from the checks made before it is
   /// tracked. Awaiting the [`Download`] returns them, and so does [`Download::start`]. Returns
   /// [`ErrorKind::InvalidArgument`] if the username or the filename is empty or only whitespace, if
-  /// the path of a file destination is empty, if the start offset is beyond the size, or if a file
-  /// destination holds fewer bytes than the start offset. Returns [`ErrorKind::Shutdown`] if the
-  /// client has been shut down. Returns [`ErrorKind::InvalidOperation`] if the client is not logged
-  /// in. Returns [`ErrorKind::Io`] if the length of a file destination cannot be read. Returns
-  /// [`ErrorKind::DuplicateToken`] if another transfer uses the token set with [`Download::token`].
-  /// Returns [`ErrorKind::DuplicateTransfer`] if a download of the file from the user is tracked
-  /// already.
+  /// the path of a file destination is empty, if the start offset is beyond the size, if a start
+  /// offset is set without a size, or if a file destination holds fewer bytes than the start
+  /// offset. Returns [`ErrorKind::Shutdown`] if the client has been shut down. Returns
+  /// [`ErrorKind::InvalidOperation`] if the client is not logged in. Returns [`ErrorKind::Io`] if
+  /// the length of a file destination cannot be read. Returns [`ErrorKind::DuplicateToken`] if
+  /// another transfer uses the token set with [`Download::token`]. Returns
+  /// [`ErrorKind::DuplicateTransfer`] if a download of the file from the user is tracked already.
   ///
   /// A download that starts and does not succeed returns the error that ended it. Awaiting the
   /// [`Download`] returns it, and so does awaiting the [`Handle`] of a download started with
@@ -75,9 +75,9 @@ impl Client {
   /// [`ErrorKind::TransferFailed`] if the uploader reported that the upload failed. Returns
   /// [`ErrorKind::SizeMismatch`] if the peer reported a different size and nothing settled
   /// which is right. Returns [`ErrorKind::Transfer`] if no size was set and the uploader names
-  /// none or one below the start offset, or if a sink cannot seek to the start offset. Returns
-  /// [`ErrorKind::Message`] if the uploader's offer, refusal or failure report of the file, or
-  /// its answer to a transfer request, cannot be decoded.
+  /// none, or if a sink cannot seek to the start offset. Returns [`ErrorKind::Message`] if the
+  /// uploader's offer, refusal or failure report of the file, or its answer to a transfer
+  /// request, cannot be decoded.
   ///
   /// The user's address is looked up when the download asks for the file, and again when it takes
   /// the uploader's offer if no message connection to the user is open then. Returns
@@ -164,12 +164,19 @@ impl Client {
       // the file is closed whatever way the download ends
       options.close_output_stream_on_completion = true;
     }
-    if let Some(size) = size
-      && start_offset > size
-    {
-      return Err(Error::invalid_argument(format!(
-        "the start offset {start_offset} is beyond the size {size}"
-      )));
+    match size {
+      Some(size) if start_offset > size => {
+        return Err(Error::invalid_argument(format!(
+          "the start offset {start_offset} is beyond the size {size}"
+        )));
+      }
+      // only the size tells a file that changed since the bytes before the offset arrived
+      None if start_offset > 0 => {
+        return Err(Error::invalid_argument(
+          "a start offset needs the size of the file".into(),
+        ));
+      }
+      _ => {}
     }
     self.require_logged_in(&format!("download {filename} from {username}"))?;
     if let DownloadOutput::File(path) = &output {
@@ -538,16 +545,9 @@ impl Downloading {
         self.options.size_mismatch_resolver.as_ref(),
       )?
     } else {
-      let size = remote.ok_or_else(|| {
+      remote.ok_or_else(|| {
         Error::transfer_stopped("the uploader named no size and the download expects none")
-      })?;
-      if size < self.start_offset {
-        return Err(Error::transfer_stopped(format!(
-          "the start offset {} is beyond the uploader's size {size}",
-          self.start_offset
-        )));
-      }
-      size
+      })?
     };
     if size != snapshot.size {
       tracing::debug!(

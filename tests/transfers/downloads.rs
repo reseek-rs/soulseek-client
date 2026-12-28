@@ -171,6 +171,28 @@ async fn a_resume_from_a_file_shorter_than_the_offset_is_refused_before_asking()
 }
 
 #[tokio::test]
+async fn a_resume_without_a_size_is_refused_before_asking() {
+  let Some(server) = soulfind::server() else {
+    return;
+  };
+  let (downloader, uploader, mut requests) = pair(&server).await;
+  let dir = scratch();
+  let destination = dir.join("destination.flac");
+  std::fs::write(&destination, content(100)).unwrap();
+  let error = download(&downloader, &uploader, &destination)
+    .size(None)
+    .start_offset(100)
+    .await
+    .unwrap_err();
+  assert!(
+    error.kind() == ErrorKind::InvalidArgument
+      && error.to_string() == "a start offset needs the size of the file",
+    "{error:?}"
+  );
+  assert!(requests.try_recv().is_err(), "the peer was never asked");
+}
+
+#[tokio::test]
 async fn a_download_waits_in_the_queue_and_hears_its_place_until_the_upload_starts() {
   let Some(server) = soulfind::server() else {
     return;
