@@ -270,6 +270,14 @@ impl ConnHandle {
     }
   }
 
+  /// whether the connection closed for going its inactivity timeout without a byte
+  pub fn went_silent(&self) -> bool {
+    matches!(
+      &*self.shared.state.borrow(),
+      ConnState::Disconnected(reason) if reason.error.as_ref().is_some_and(Error::is_timeout)
+    )
+  }
+
   /// the message of the disconnect reason, for errors about I/O the disconnect interrupted
   pub(super) fn closed_message(&self) -> String {
     match &*self.shared.state.borrow() {

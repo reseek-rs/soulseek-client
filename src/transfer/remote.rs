@@ -244,9 +244,11 @@ impl Client {
       .await?;
       match answer.await {
         Ok(answer) => Ok(answer.place),
-        Err(error) if error.is_timeout() => Err(Error::no_response(format!(
-          "{username} didn't answer the question of the place of {filename} in its queue"
-        ))),
+        // a peer that stays silent runs out the wait or the connection's own inactivity timeout,
+        // whichever is shorter, and did not answer either way
+        Err(error) if error.is_timeout() || conn.handle().went_silent() => Err(Error::no_response(
+          format!("{username} didn't answer the question of the place of {filename} in its queue"),
+        )),
         Err(error) => Err(error),
       }
     };
@@ -364,7 +366,8 @@ impl super::Transfers<'_> {
   /// Returns [`ErrorKind::UserOffline`] if the server reports the user as offline. Returns
   /// [`ErrorKind::Timeout`] if the server does not say in time where the user listens. Returns
   /// [`ErrorKind::NoResponse`] if the question was written and no answer the client can read
-  /// arrives in the time [`Request::timeout`](crate::user::Request::timeout) allows. Returns
+  /// arrives in the time [`Request::timeout`](crate::user::Request::timeout) allows, or before
+  /// the connection to the user closes for its inactivity timeout. Returns
   /// [`ErrorKind::Canceled`] if a shutdown of the client cancels a wait of the call.
   ///
   /// Returns [`ErrorKind::Timeout`] if neither a direct connection to the user nor one through

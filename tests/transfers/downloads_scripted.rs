@@ -386,6 +386,23 @@ async fn a_place_in_queue_is_asked_for_a_file_we_do_not_download() {
 }
 
 #[tokio::test]
+async fn a_peer_that_never_says_the_place_did_not_answer_whichever_timer_ends_first() {
+  // the message connection goes silent long before the wait for the answer runs out
+  let options = listening_options()
+    .peer_connection(|connection| connection.inactivity_timeout(Some(Duration::from_millis(300))));
+  let mut scripted = Scripted::with_options(options).await;
+  let filename = "@@share\\silent.mp3";
+  let asking = tokio::spawn({
+    let client = scripted.client().clone();
+    async move { client.transfers().place_in_queue(BOB, filename).await }
+  });
+  let mut bob = scripted.connected().await;
+  let _ = bob.read_peer().await;
+  let error = asking.await.unwrap().unwrap_err();
+  assert_eq!(error.kind(), ErrorKind::NoResponse, "{error:?}");
+}
+
+#[tokio::test]
 async fn a_transfer_connection_from_another_address_is_refused() {
   let logs = Logs::capture();
   let mut scripted = Scripted::start().await;
