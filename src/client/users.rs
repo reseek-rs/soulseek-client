@@ -62,7 +62,7 @@ impl Users<'_> {
     non_blank("username", username)?;
     self
       .client
-      .ask(
+      .ask_shared(
         &format!("get statistics for user {username}"),
         user_key(ServerCode::GetUserStats, username),
         ServerRequest::GetUserStats(GetUserStatsRequest {

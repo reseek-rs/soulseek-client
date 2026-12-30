@@ -176,10 +176,11 @@ impl Client {
           // the client's own speed decides how many distributed children it may take
           self.distributed_command(Command::OwnSpeed(statistics.stats.average_speed));
         }
-        let asked = self.inner.waiter.complete(
+        // one answer serves every caller asking about the user
+        let asked = self.inner.waiter.complete_all(
           &user_key(ServerCode::GetUserStats, &statistics.username),
           statistics.clone(),
-        );
+        ) > 0;
         self.emit(Event::User(crate::user::Event::StatisticsChanged {
           statistics,
           asked,

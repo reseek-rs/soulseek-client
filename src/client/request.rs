@@ -38,6 +38,28 @@ impl Client {
     reply.await.map_err(|error| failed(verb, error))
   }
 
+  /// [`Client::ask`] for a question whose answer is the same for everyone asking it and goes to
+  /// all of them at once: while a wait is under `key` its request is on its way, so a caller
+  /// that finds one joins it and writes nothing. Two that register in the same instant both
+  /// write, and the first answer serves both.
+  pub(super) async fn ask_shared<T: Send + 'static>(
+    &self,
+    verb: &str,
+    key: WaitKey,
+    request: ServerRequest,
+  ) -> Result<T, Error> {
+    self.require_logged_in(verb)?;
+    let asked = self.waiter().has_wait(&key);
+    let reply = self.waiter().wait::<T>(key, None, CancellationToken::new());
+    if !asked {
+      self
+        .write_server_message(&request)
+        .await
+        .map_err(|error| failed(verb, error))?;
+    }
+    reply.await.map_err(|error| failed(verb, error))
+  }
+
   /// [`Client::ask`] for a request whose answer is matched by its code alone and depends on what
   /// was asked: one at a time, so a caller never takes the answer to another's request
   pub(super) async fn ask_in_order<T: Send + 'static>(

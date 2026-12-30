@@ -460,3 +460,49 @@ async fn what_one_server_said_is_forgotten_at_another() {
   connecting.await.unwrap().unwrap();
   assert_eq!(session.client.server_info().minimum_parents_in_cache, None);
 }
+
+#[tokio::test]
+async fn callers_asking_for_one_users_statistics_share_one_request() {
+  let mut session = Session::start().await;
+  let ask = |client: &soulseek_client::Client| {
+    let client = client.clone();
+    tokio::spawn(async move { client.users().statistics("carol").await })
+  };
+  let first = ask(&session.client);
+  assert_eq!(
+    session.server.request().await,
+    ServerRequest::GetUserStats(GetUserStatsRequest {
+      username: "carol".into()
+    })
+  );
+  // the second caller finds the first one waiting, so the next thing written is the question
+  // asked after it
+  let second = ask(&session.client);
+  let other = tokio::spawn({
+    let client = session.client.clone();
+    async move { client.users().is_privileged("carol").await }
+  });
+  assert_eq!(
+    session.server.request().await,
+    ServerRequest::UserPrivileges(UserPrivilegesRequest {
+      username: "carol".into()
+    })
+  );
+  other.abort();
+  session
+    .server
+    .send(&ServerResponse::GetUserStats(UserStatistics {
+      username: "carol".into(),
+      stats: UserStats {
+        average_speed: 7,
+        upload_count: 0,
+        file_count: 0,
+        directory_count: 0,
+        unknown: 0,
+      },
+    }))
+    .await;
+  for asked in [first, second] {
+    assert_eq!(asked.await.unwrap().unwrap().stats.average_speed, 7);
+  }
+}
