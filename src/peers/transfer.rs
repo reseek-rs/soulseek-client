@@ -128,7 +128,8 @@ impl Client {
   }
 
   /// A peer connected to the client directly for a transfer. The token after its first message
-  /// names the transfer; a connection nothing waits for is closed.
+  /// names the transfer; a connection nothing waits for is closed, and so is one that does not
+  /// come from the address the server gives for the user.
   pub(crate) async fn accept_transfer_connection(
     &self,
     username: &str,
@@ -166,6 +167,21 @@ impl Client {
       username: username.to_owned(),
       remote_token,
     };
+    // the name and the token are the connection's own word, and a token can be guessed. the
+    // server is asked only for a transfer that waits, so a stranger cannot make it ask at will
+    if self.waiter().has_wait(&key) && !self.server_gives(username, remote.ip()).await {
+      tracing::debug!(
+        username,
+        %remote,
+        remote_token,
+        "transfer connection not from the address the server gives for the user"
+      );
+      conn.handle().disconnect(
+        "transfer connection rejected: not from the user's address",
+        None,
+      );
+      return Ok(());
+    }
     if let Err(conn) = self.waiter().offer(&key, conn) {
       tracing::debug!(
         username,

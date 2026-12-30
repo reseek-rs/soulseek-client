@@ -7,6 +7,7 @@ use soulseek_client::ErrorKind;
 use soulseek_client::config::ConfigBuilder;
 use soulseek_client::handler::Handler;
 use soulseek_client::transfer::{Destination, Download, RequestStyle};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -382,6 +383,30 @@ async fn a_place_in_queue_is_asked_for_a_file_we_do_not_download() {
   });
   bob.send(&place.encode()).await;
   assert_eq!(asking.await.unwrap().unwrap(), 4);
+}
+
+#[tokio::test]
+async fn a_transfer_connection_from_another_address_is_refused() {
+  let logs = Logs::capture();
+  let mut scripted = Scripted::start().await;
+  let (running, mut bob) = scripted.queued_download("@@share\\raced.mp3").await;
+  offer(&mut bob, "@@share\\raced.mp3", 21, Some(SIZE)).await;
+  let mut stranger = scripted
+    .connect_for_transfer_from(Ipv4Addr::new(127, 0, 0, 2), 21)
+    .await;
+  // the address cached for bob is not the stranger's, so the server is asked again and still
+  // gives bob's
+  scripted.give_address().await;
+  stranger.closed().await;
+  logs
+    .wait_for(&["not from the address the server gives", "bob", "127.0.0.2"])
+    .await;
+  // the download still waits, and takes the connection bob opens
+  let mut transfer = scripted.connect_for_transfer(21).await;
+  send_file(&mut transfer, 0, SIZE as usize).await;
+  transfer.closed().await;
+  let done = running.result().await.unwrap();
+  assert_eq!(done.bytes_transferred, SIZE);
 }
 
 #[tokio::test]

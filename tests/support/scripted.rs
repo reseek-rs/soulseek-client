@@ -4,6 +4,7 @@
 
 use soulseek_client::config::ConfigBuilder;
 use soulseek_client::transfer::{Destination, Download, Handle, Transfer};
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use soulseek_client::{Client, Error};
@@ -87,7 +88,15 @@ impl Scripted {
 
   /// bob opens a transfer connection to the client for the transfer the client named `token`
   pub async fn connect_for_transfer(&self, token: u32) -> PeerSide {
-    let mut side = PeerSide::connect(self.session.listen_address()).await;
+    self
+      .connect_for_transfer_from(Ipv4Addr::LOCALHOST, token)
+      .await
+  }
+
+  /// someone at the loopback address `from` opens a transfer connection to the client as bob,
+  /// for the transfer named `token`
+  pub async fn connect_for_transfer_from(&self, from: Ipv4Addr, token: u32) -> PeerSide {
+    let mut side = PeerSide::connect_from(from, self.session.listen_address()).await;
     let mut init = InitMessage::PeerInit(PeerInit {
       username: BOB.into(),
       connection_type: PeerConnectionType::Transfer,
