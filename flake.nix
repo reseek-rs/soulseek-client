@@ -1,13 +1,13 @@
 {
   description = "soulseek-client, a Soulseek client library on tokio";
 
-  inputs.ci.url = "github:tetra-fox/ci";
+  inputs.devkit.url = "github:tetra-fox/devkit";
 
-  outputs = {ci, ...}: {
-    devShells = ci.lib.eachSystem ci.lib.systems (
+  outputs = {devkit, ...}: {
+    devShells = devkit.lib.eachSystem devkit.lib.systems (
       pkgs: let
         tools = with pkgs; [
-          (ci.lib.toolchain pkgs ./rust-toolchain.toml)
+          (devkit.lib.toolchain pkgs ./rust-toolchain.toml)
           cargo-nextest
           just
           git
@@ -21,7 +21,7 @@
           env.RUST_BACKTRACE = "1";
         };
 
-        msrv = pkgs.mkShell {packages = [(ci.lib.msrv pkgs ./Cargo.toml)];};
+        msrv = pkgs.mkShell {packages = [(devkit.lib.msrv pkgs ./Cargo.toml)];};
 
         # the other clients interop/run.sh runs the crate against, and what it isolates them with
         interop = pkgs.mkShell {
@@ -38,6 +38,6 @@
       }
     );
 
-    formatter = ci.formatter;
+    formatter = devkit.formatter;
   };
 }
